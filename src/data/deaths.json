@@ -8463,6 +8463,10 @@
     "deaths": true,
     "reason": "Fighters are knocked out or submitted to lose a fight."
   },
+  "136594": {
+    "deaths": true,
+    "reason": "You can be killed, dropping your bag where you fell, and you respawn at your bed."
+  },
   "136625": {
     "deaths": true,
     "reason": "Your character can be defeated in combat, and you restart from your last save."
@@ -9067,6 +9071,10 @@
     "deaths": false,
     "reason": "A university management game with no you to die. The students are very dramatic."
   },
+  "151312": {
+    "deaths": true,
+    "reason": "The gecko can die in lava or out at sea, returning to a nearby checkpoint. Falls are fine."
+  },
   "151353": {
     "deaths": true,
     "reason": "Let one customer run out of patience and the whole restaurant run is over. No pressure."
@@ -9511,6 +9519,10 @@
     "deaths": true,
     "reason": "Renee can be killed, dropping her experience."
   },
+  "185724": {
+    "deaths": true,
+    "reason": "Hunger, thirst, exhaustion and Mr. Bonjour can kill you. Crashing your car, oddly, can't."
+  },
   "185795": {
     "deaths": false,
     "reason": "A pinball collection. Losing your last ball ends that game, and you start another. Tilt!"
@@ -9811,6 +9823,10 @@
     "deaths": false,
     "reason": "You watch rubber ducks float in a pool. Nothing can die. The ducks are fine."
   },
+  "204184": {
+    "deaths": true,
+    "reason": "Run out of air, food or fuel and your crew die, which is game over. Space is unforgiving."
+  },
   "204350": {
     "deaths": true,
     "reason": "Joel and Ellie can be killed by infected and humans, restarting the encounter."
@@ -9930,6 +9946,10 @@
   "210536": {
     "deaths": true,
     "reason": "Your Animus are defeated in battle, and losing the team loses the fight."
+  },
+  "211066": {
+    "deaths": true,
+    "reason": "The horde can kill Rog, ending the run, but you keep souls for upgrades."
   },
   "212089": {
     "deaths": true,
@@ -10403,6 +10423,10 @@
     "deaths": true,
     "reason": "Fail to beat a blind and the whole run is over. One more hand, surely."
   },
+  "251927": {
+    "deaths": false,
+    "reason": "A parcel inspection and sorting game with nothing that can kill you. Mind the paper cuts."
+  },
   "252168": {
     "deaths": true,
     "reason": "Your tank can be destroyed in battle, taking you out of the match."
@@ -10446,6 +10470,10 @@
   "252846": {
     "deaths": true,
     "reason": "Your Trampler is your body in a fight, and other raiders can destroy it."
+  },
+  "253100": {
+    "deaths": true,
+    "reason": "Take too many hits in a battle and you die. Death Defiance can get you back up, once."
   },
   "253412": {
     "deaths": false,
@@ -10618,6 +10646,10 @@
   "273120": {
     "deaths": true,
     "reason": "Your characters can be knocked out in combat, failing the mission."
+  },
+  "273394": {
+    "deaths": true,
+    "reason": "Enemy waves can kill you, ending the run unless you have a respawn to spend."
   },
   "274920": {
     "deaths": false,
@@ -10799,6 +10831,10 @@
     "deaths": true,
     "reason": "Let a doppelganger in and it kills you."
   },
+  "288983": {
+    "deaths": false,
+    "reason": "A family-tree deduction game. The Roottrees died in a plane crash, but nothing can happen to you."
+  },
   "290671": {
     "deaths": true,
     "reason": "Your character can be killed by monsters and players, losing experience."
@@ -10846,6 +10882,10 @@
   "296831": {
     "deaths": true,
     "reason": "Run out of health and your character dies, ending the run."
+  },
+  "298453": {
+    "deaths": false,
+    "reason": "A record shop sim with nothing that can die. Vinyl never really does."
   },
   "298526": {
     "deaths": true,
@@ -11231,6 +11271,10 @@
     "deaths": true,
     "reason": "Your hero can be killed in a dungeon, and a wipe ends the run."
   },
+  "330673": {
+    "deaths": true,
+    "reason": "Stay out in the cold too long and you freeze, dropping into a dark maze you must escape."
+  },
   "330905": {
     "deaths": true,
     "reason": "Let a zombie reach the house and it eats your brains."
@@ -11238,6 +11282,10 @@
   "331188": {
     "deaths": true,
     "reason": "Losing your Digimon in battle is a game over."
+  },
+  "332273": {
+    "deaths": true,
+    "reason": "If the enemy reaches the top of the train and destroys your pyre, the run is over."
   },
   "332780": {
     "deaths": true,
@@ -11482,6 +11530,10 @@
   "378229": {
     "deaths": true,
     "reason": "Run out of health in the dungeon and the run is over."
+  },
+  "380315": {
+    "deaths": true,
+    "reason": "Monsters, traps and falls can kill you, leaving a grave holding your items."
   },
   "381250": {
     "deaths": true,
