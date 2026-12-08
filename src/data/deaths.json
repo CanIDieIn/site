@@ -5939,6 +5939,10 @@
     "deaths": true,
     "reason": "Almost everything can kill you, especially your own wand, and every death is permanent."
   },
+  "52189": {
+    "deaths": true,
+    "reason": "Jason and Lucia can be killed, shown as \"Wasted\", and lose the cash in their pockets."
+  },
   "52190": {
     "deaths": true,
     "reason": "Characters fall apart when beaten, scattering some of your studs."
@@ -6530,6 +6534,10 @@
   "89326": {
     "deaths": true,
     "reason": "You can suffocate, freeze or be electrocuted in the wreckage."
+  },
+  "89444": {
+    "deaths": false,
+    "reason": "A racing simulator. Crashes cost you time, and nothing can kill you."
   },
   "89560": {
     "deaths": true,
@@ -11587,6 +11595,10 @@
     "deaths": false,
     "reason": "A visual novel with nothing that can happen to you."
   },
+  "403310": {
+    "deaths": true,
+    "reason": "You can be killed in the campaign, in multiplayer and in DMZ."
+  },
   "404712": {
     "deaths": true,
     "reason": "George can fail any stage. While not formally a 'death' - it's fun to count them!"
@@ -11599,6 +11611,10 @@
     "deaths": false,
     "reason": "A clicker game with nothing that can die. It's about a sausage. What did you expect?"
   },
+  "405460": {
+    "deaths": true,
+    "reason": "Link can still run out of hearts and die. Less often than in 1998, mind."
+  },
   "413646": {
     "deaths": false,
     "reason": "A voice party game scored on pitch and rhythm, with nothing that can die. Except your dignity."
@@ -11606,5 +11622,9 @@
   "415005": {
     "deaths": true,
     "reason": "Geralt can be killed in combat or by falls, and you reload a save."
+  },
+  "416015": {
+    "deaths": true,
+    "reason": "Other players can shoot you dead, cops included, and you respawn. Looty Bay earns its name."
   }
 }
