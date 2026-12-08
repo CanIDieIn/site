@@ -109,8 +109,23 @@ const pickImage = ({
 };
 
 const IGDB_PAGE_SIZE = 500; // the maximum IGDB allows per request
-const IGDB_MIN_INTERVAL_MS = 300; // IGDB allows 4 requests per second
 const IGDB_MAX_ATTEMPTS = 6;
+
+// IGDB's published limits: "a rate limit of 4 requests per second" and "up to
+// 8 open requests at any moment in time" (api-docs.igdb.com, Rate Limits).
+// Requests are sent side by side to stay close to these, since a single page
+// of games takes up to 1.5 seconds and one at a time would use a fraction of
+// the allowance. The window is a little over a second, to leave a margin for
+// clock differences between here and IGDB.
+const IGDB_REQUESTS_PER_WINDOW = 4;
+const IGDB_WINDOW_MS = 1100;
+const IGDB_MAX_OPEN_REQUESTS = 8;
+
+// How many pages each slice of a parallel pull should hold. Every slice ends
+// with a part-filled page, so small slices waste requests, while a few large
+// slices leave too little to run side by side. Records are not spread evenly
+// across ids, so slices differ in size anyway.
+const IGDB_PAGES_PER_SLICE = 8;
 
 // Only games with a Twitch category are kept. IGDB lists each game's ids on
 // other services as "external games", and source 14 is Twitch. This leaves out
@@ -185,6 +200,41 @@ const IGDB_NAME_COMMENTS: Record<
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+// The rate limiter shared by every request. Requests wait their turn in the
+// order they asked, and each turn waits until both limits allow a new request.
+const recentStarts: number[] = []; // start times within the window, oldest first
+let openRequests = 0;
+let lastTurn: Promise<void> = Promise.resolve();
+let wakeOnRelease: (() => void) | undefined;
+
+/** Waits until a request may start under IGDB's limits, and counts it as open. */
+const acquireRequestSlot = (): Promise<void> => {
+  const turn = lastTurn.then(async () => {
+    while (true) {
+      const now = Date.now();
+      while (recentStarts.length > 0 && recentStarts[0] <= now - IGDB_WINDOW_MS)
+        recentStarts.shift();
+      if (openRequests >= IGDB_MAX_OPEN_REQUESTS) {
+        await new Promise<void>((resolve) => (wakeOnRelease = resolve));
+      } else if (recentStarts.length >= IGDB_REQUESTS_PER_WINDOW) {
+        await sleep(recentStarts[0] + IGDB_WINDOW_MS - now);
+      } else {
+        recentStarts.push(now);
+        openRequests++;
+        return;
+      }
+    }
+  });
+  lastTurn = turn;
+  return turn;
+};
+
+const releaseRequestSlot = () => {
+  openRequests--;
+  wakeOnRelease?.();
+  wakeOnRelease = undefined;
+};
+
 /** POSTs a query to IGDB, retrying rate limits, server errors and network failures. */
 const igdbQuery = async <T>(
   endpoint: string,
@@ -194,9 +244,9 @@ const igdbQuery = async <T>(
   let lastError: unknown;
   for (let attempt = 1; attempt <= IGDB_MAX_ATTEMPTS; attempt++) {
     if (attempt > 1) await sleep(Math.min(500 * 2 ** (attempt - 2), 15_000));
-    let response: Response;
+    await acquireRequestSlot();
     try {
-      response = await fetch(`https://api.igdb.com/v4/${endpoint}`, {
+      const response = await fetch(`https://api.igdb.com/v4/${endpoint}`, {
         method: "POST",
         headers: {
           "Client-ID": CLIENT_KEY,
@@ -206,18 +256,86 @@ const igdbQuery = async <T>(
         body,
         signal: AbortSignal.timeout(30_000),
       });
+      if (response.ok) return (await response.json()) as T;
+      lastError = new Error(
+        `IGDB ${endpoint} responded ${response.status}: ${await response.text()}`,
+      );
+      // Only rate limits and server errors are worth retrying.
+      if (response.status !== 429 && response.status < 500) break;
     } catch (err) {
       lastError = err; // network failure or timeout
-      continue;
+    } finally {
+      releaseRequestSlot();
     }
-    if (response.ok) return (await response.json()) as T;
-    lastError = new Error(
-      `IGDB ${endpoint} responded ${response.status}: ${await response.text()}`,
-    );
-    // Only rate limits and server errors are worth retrying.
-    if (response.status !== 429 && response.status < 500) break;
   }
   throw lastError;
+};
+
+/**
+ * Pulls every record of `endpoint` that matches `filter`, sorted by id, and
+ * IGDB's count of how many there should be.
+ *
+ * The id range is split into slices of about IGDB_PAGES_PER_SLICE pages,
+ * which are fetched side by side within the rate limits. Within a slice, records are paged by
+ * id ("where id > last seen") instead of by offset, so records added or
+ * removed mid-run cannot cause skipped or duplicated records. The last slice
+ * has no upper bound, so records added past the end during the run are found.
+ */
+const fetchAllById = async <T extends { id: number }>(
+  endpoint: string,
+  token: string,
+  fields: string,
+  filter: string,
+  label: string,
+): Promise<{ records: T[]; count: number }> => {
+  const [{ count }, [newest]] = await Promise.all([
+    igdbQuery<{ count: number }>(
+      `${endpoint}/count`,
+      token,
+      `where ${filter};`,
+    ),
+    igdbQuery<{ id: number }[]>(
+      endpoint,
+      token,
+      `fields id; where ${filter}; sort id desc; limit 1;`,
+    ),
+  ]);
+  if (!newest) return { records: [], count };
+
+  const slices = Math.max(
+    1,
+    Math.ceil(count / (IGDB_PAGE_SIZE * IGDB_PAGES_PER_SLICE)),
+  );
+  const sliceSize = Math.ceil(newest.id / slices);
+  const records: T[] = [];
+  const fetchSlice = async (after: number, upTo?: number) => {
+    const bound = upTo === undefined ? "" : ` & id <= ${upTo}`;
+    let lastId = after;
+    while (true) {
+      const page = await igdbQuery<T[]>(
+        endpoint,
+        token,
+        `fields ${fields}; where ${filter} & id > ${lastId}${bound}; sort id asc; limit ${IGDB_PAGE_SIZE};`,
+      );
+      for (const record of page) records.push(record);
+      if (page.length > 0)
+        console.log(`Fetched ${records.length} of ~${count} ${label}`);
+      if (page.length < IGDB_PAGE_SIZE) return;
+      lastId = page[page.length - 1].id;
+    }
+  };
+  await Promise.all(
+    Array.from({ length: slices }, (_, slice) =>
+      fetchSlice(
+        slice * sliceSize,
+        slice === slices - 1 ? undefined : (slice + 1) * sliceSize,
+      ),
+    ),
+  );
+  // Slices finish in any order. Sorting restores the order a single pass
+  // would give, which decides which name wins where a game has several.
+  records.sort((a, b) => a.id - b.id);
+  return { records, count };
 };
 
 /** Reads the saved games list, or returns an empty list if there is none yet. */
@@ -237,36 +355,20 @@ const readSavedGames = (file: string): Game[] => {
  */
 const fetchPopularity = async (token: string): Promise<Map<number, number>> => {
   type Primitive = { id: number; game_id: number; value: number };
-  const filter = `popularity_type = ${IGDB_POPULARITY_TYPE}`;
-  const { count } = await igdbQuery<{ count: number }>(
-    "popularity_primitives/count",
+  const { records } = await fetchAllById<Primitive>(
+    "popularity_primitives",
     token,
-    `where ${filter};`,
+    "game_id,value",
+    `popularity_type = ${IGDB_POPULARITY_TYPE}`,
+    "popularity scores",
   );
   const popularityById = new Map<number, number>();
-  let lastId = 0;
-  let seen = 0;
-
-  while (true) {
-    const startedAt = Date.now();
-    const page = await igdbQuery<Primitive[]>(
-      "popularity_primitives",
-      token,
-      `fields game_id,value; where ${filter} & id > ${lastId}; sort id asc; limit ${IGDB_PAGE_SIZE};`,
+  for (const { game_id, value } of records) {
+    if (typeof value !== "number" || value <= 0) continue;
+    popularityById.set(
+      game_id,
+      Math.max(value, popularityById.get(game_id) ?? 0),
     );
-    if (page.length === 0) break;
-    for (const { game_id, value } of page) {
-      if (typeof value !== "number" || value <= 0) continue;
-      popularityById.set(
-        game_id,
-        Math.max(value, popularityById.get(game_id) ?? 0),
-      );
-    }
-    lastId = page[page.length - 1].id;
-    seen += page.length;
-    console.log(`Fetched ${seen} of ~${count} popularity scores`);
-    if (page.length < IGDB_PAGE_SIZE) break;
-    await sleep(IGDB_MIN_INTERVAL_MS - (Date.now() - startedAt));
   }
   return popularityById;
 };
@@ -280,46 +382,36 @@ const fetchLocalNames = async (
   token: string,
 ): Promise<Map<number, Record<string, string>>> => {
   type Localization = { id: number; game?: number; name?: string };
-  const namesById = new Map<number, Record<string, string>>();
-  for (const [language, identifier] of Object.entries(IGDB_NAME_REGIONS)) {
-    const [region] = await igdbQuery<{ id: number }[]>(
-      "regions",
-      token,
-      `fields identifier; where identifier = "${identifier}"; limit 1;`,
-    );
-    if (!region)
-      throw new Error(
-        `IGDB has no region "${identifier}", needed for "${language}" names.`,
+  const pulls = await Promise.all(
+    Object.entries(IGDB_NAME_REGIONS).map(async ([language, identifier]) => {
+      const [region] = await igdbQuery<{ id: number }[]>(
+        "regions",
+        token,
+        `fields identifier; where identifier = "${identifier}"; limit 1;`,
       );
-    const filter = `region = ${region.id}`;
-    const { count } = await igdbQuery<{ count: number }>(
-      "game_localizations/count",
-      token,
-      `where ${filter};`,
-    );
-    let lastId = 0;
-    let seen = 0;
-    while (true) {
-      const startedAt = Date.now();
-      const page = await igdbQuery<Localization[]>(
+      if (!region)
+        throw new Error(
+          `IGDB has no region "${identifier}", needed for "${language}" names.`,
+        );
+      const { records } = await fetchAllById<Localization>(
         "game_localizations",
         token,
-        `fields game,name; where ${filter} & id > ${lastId}; sort id asc; limit ${IGDB_PAGE_SIZE};`,
+        "game,name",
+        `region = ${region.id}`,
+        `"${language}" names`,
       );
-      if (page.length === 0) break;
-      for (const { game, name } of page) {
-        // Some entries exist only to hold a regional cover, and have no name.
-        if (typeof game !== "number" || !name?.trim()) continue;
-        namesById.set(game, {
-          ...namesById.get(game),
-          [language]: name.trim(),
-        });
-      }
-      lastId = page[page.length - 1].id;
-      seen += page.length;
-      console.log(`Fetched ${seen} of ~${count} "${language}" names`);
-      if (page.length < IGDB_PAGE_SIZE) break;
-      await sleep(IGDB_MIN_INTERVAL_MS - (Date.now() - startedAt));
+      return { language, records };
+    }),
+  );
+  const namesById = new Map<number, Record<string, string>>();
+  for (const { language, records } of pulls) {
+    for (const { game, name } of records) {
+      // Some entries exist only to hold a regional cover, and have no name.
+      if (typeof game !== "number" || !name?.trim()) continue;
+      namesById.set(game, {
+        ...namesById.get(game),
+        [language]: name.trim(),
+      });
     }
   }
   return namesById;
@@ -341,52 +433,39 @@ const fetchAlternativeNames = async (
     name?: string;
     comment?: string;
   };
+  const pulls = await Promise.all(
+    Object.entries(IGDB_NAME_COMMENTS).map(
+      async ([language, { search, accept }]) => {
+        const { records } = await fetchAllById<AlternativeName>(
+          "alternative_names",
+          token,
+          "game,name,comment",
+          `comment ~ *"${search}"*`,
+          `"${language}" alternative names`,
+        );
+        return { language, accept, records };
+      },
+    ),
+  );
   const namesById = new Map<number, Record<string, string>>();
-  for (const [language, { search, accept }] of Object.entries(
-    IGDB_NAME_COMMENTS,
-  )) {
+  for (const { language, accept, records } of pulls) {
     // How good a match each accepted comment is. A lower rank wins.
     const rankOf = new Map(accept.map((comment, rank) => [comment, rank]));
     const ranks = new Map<number, number>();
-    const filter = `comment ~ *"${search}"*`;
-    const { count } = await igdbQuery<{ count: number }>(
-      "alternative_names/count",
-      token,
-      `where ${filter};`,
-    );
-    let lastId = 0;
-    let seen = 0;
-    let kept = 0;
-    while (true) {
-      const startedAt = Date.now();
-      const page = await igdbQuery<AlternativeName[]>(
-        "alternative_names",
-        token,
-        `fields game,name,comment; where ${filter} & id > ${lastId}; sort id asc; limit ${IGDB_PAGE_SIZE};`,
-      );
-      if (page.length === 0) break;
-      for (const { game, name, comment } of page) {
-        if (typeof game !== "number" || !name?.trim()) continue;
-        // Capitalisation of the comment varies, so it is compared in lower case.
-        const rank = rankOf.get(comment?.trim().toLowerCase() ?? "");
-        if (rank === undefined) continue;
-        const held = ranks.get(game);
-        if (held !== undefined && held <= rank) continue;
-        namesById.set(game, {
-          ...namesById.get(game),
-          [language]: name.trim(),
-        });
-        ranks.set(game, rank);
-        kept++;
-      }
-      lastId = page[page.length - 1].id;
-      seen += page.length;
-      console.log(
-        `Read ${seen} of ~${count} "${language}" alternative names, kept ${kept}`,
-      );
-      if (page.length < IGDB_PAGE_SIZE) break;
-      await sleep(IGDB_MIN_INTERVAL_MS - (Date.now() - startedAt));
+    for (const { game, name, comment } of records) {
+      if (typeof game !== "number" || !name?.trim()) continue;
+      // Capitalisation of the comment varies, so it is compared in lower case.
+      const rank = rankOf.get(comment?.trim().toLowerCase() ?? "");
+      if (rank === undefined) continue;
+      const held = ranks.get(game);
+      if (held !== undefined && held <= rank) continue;
+      namesById.set(game, {
+        ...namesById.get(game),
+        [language]: name.trim(),
+      });
+      ranks.set(game, rank);
     }
+    console.log(`Kept ${ranks.size} "${language}" alternative names`);
   }
   return namesById;
 };
@@ -418,9 +497,6 @@ const fillNameGaps = (
  * game's name in other languages) are replaced with their values at the time
  * of the run, and removed from games that no longer have one. Saved games that IGDB no longer returns, or that have no
  * Twitch category, are removed. Custom fields and record order are kept.
- *
- * Pages by id ("where id > last seen") instead of by offset, so records added
- * or removed mid-run cannot cause skipped or duplicated games.
  */
 export const fetchAllGames = async (
   outFile = "./src/data/games.json",
@@ -433,29 +509,25 @@ export const fetchAllGames = async (
     );
   }
 
-  const filter = IGDB_TWITCH_FILTER;
-  const { count } = await igdbQuery<{ count: number }>(
-    "games/count",
-    token,
-    `where ${filter};`,
-  );
-  const fetched: IgdbGame[] = [];
-  let lastId = 0;
-
-  while (true) {
-    const startedAt = Date.now();
-    const page = await igdbQuery<IgdbGame[]>(
+  // All four pulls share the rate limiter, so running them together keeps it
+  // busy without going over IGDB's limits.
+  const [
+    { records: fetched, count },
+    popularityById,
+    namesById,
+    alternativeNames,
+  ] = await Promise.all([
+    fetchAllById<IgdbGame>(
       "games",
       token,
-      `fields name,slug,first_release_date,cover.image_id,artworks.image_id,artworks.artwork_type,artworks.width,artworks.height; where ${filter} & id > ${lastId}; sort id asc; limit ${IGDB_PAGE_SIZE};`,
-    );
-    if (page.length === 0) break;
-    for (const game of page) fetched.push(game);
-    lastId = page[page.length - 1].id;
-    console.log(`Fetched ${fetched.length} of ~${count} games`);
-    if (page.length < IGDB_PAGE_SIZE) break;
-    await sleep(IGDB_MIN_INTERVAL_MS - (Date.now() - startedAt));
-  }
+      "name,slug,first_release_date,cover.image_id,artworks.image_id,artworks.artwork_type,artworks.width,artworks.height",
+      IGDB_TWITCH_FILTER,
+      "games",
+    ),
+    fetchPopularity(token),
+    fetchLocalNames(token),
+    fetchAlternativeNames(token),
+  ]);
 
   // Removing games relies on the pull being complete, so refuse to prune the
   // file against a pull that came back far short of what IGDB reported.
@@ -464,10 +536,8 @@ export const fetchAllGames = async (
       `Only fetched ${fetched.length} of ~${count} games. Nothing was saved.`,
     );
   }
-  const popularityById = await fetchPopularity(token);
-  const namesById = await fetchLocalNames(token);
   // Second, so the names held per region are kept where both sources have one.
-  fillNameGaps(namesById, await fetchAlternativeNames(token));
+  fillNameGaps(namesById, alternativeNames);
 
   // Re-read the file here so edits made to it during the pull are kept.
   const savedGames = readSavedGames(outFile);
